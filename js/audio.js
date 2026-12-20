@@ -190,6 +190,43 @@ class Sfx {
         [523, 659, 784, 1046, 1318, 1568, 2093].forEach((f, i) => this.tone(f, 0.5, { type: 'triangle', vol: 0.1 * v, delay: i * 0.1 }));
         [262, 330, 392, 523].forEach((f) => this.tone(f, 1.1, { type: 'sine', vol: 0.07 * v, delay: 0.7 }));
         break;
+      case 'checkpoint':
+        [784, 988, 1175, 1568].forEach((f, i) => this.tone(f, 0.3, { type: 'triangle', vol: 0.1 * v, delay: i * 0.065 }));
+        this.tone(392, 0.4, { type: 'sine', vol: 0.06 * v });
+        break;
+      case 'respawn':
+        this.tone(440, 0.2, { type: 'sine', to: 660, vol: 0.08 * v });
+        this.tone(660, 0.26, { type: 'triangle', to: 880, vol: 0.07 * v, delay: 0.1 });
+        break;
+      case 'fallWhoosh':
+        this.noise(0.9, { freq: 2600, to: 260, vol: 0.16 * v, q: 1.1, attack: 0.15 });
+        this.tone(900, 0.9, { type: 'sine', to: 120, vol: 0.05 * v, attack: 0.1 });
+        break;
+      case 'treeCrash':
+        this.tone(110, 0.5, { type: 'sine', to: 30, vol: 0.38 * v });
+        this.noise(0.55, { freq: 700, to: 80, vol: 0.32 * v, q: 0.6, filter: 'lowpass' });
+        this.noise(0.25, { freq: 3200, to: 900, vol: 0.12 * v, q: 0.7, delay: 0.02 });
+        break;
+      case 'horn':
+        for (const d of [0, 0.7]){
+          this.tone(174, 0.42, { type: 'sawtooth', vol: 0.13 * v, delay: d });
+          this.tone(220, 0.42, { type: 'sawtooth', vol: 0.11 * v, delay: d });
+        }
+        break;
+      case 'engine':
+        this.noise(1.2, { freq: 90, to: 150, vol: 0.14 * v, q: 0.7, filter: 'lowpass', attack: 0.2 });
+        this.tone(58, 1.1, { type: 'sawtooth', to: 82, vol: 0.05 * v, attack: 0.2 });
+        break;
+      case 'skid':
+        this.noise(0.7, { freq: 1800, to: 420, vol: 0.16 * v, q: 2.2, attack: 0.03 });
+        break;
+      case 'boing':
+        this.tone(210, 0.28, { type: 'square', to: 760, vol: 0.11 * v });
+        this.tone(760, 0.3, { type: 'triangle', to: 180, vol: 0.08 * v, delay: 0.24 });
+        break;
+      case 'cutscene':
+        [262, 247, 220, 196, 165].forEach((f, i) => this.tone(f, 0.42, { type: 'triangle', to: f * 0.94, vol: 0.09 * v, delay: i * 0.2 }));
+        break;
       case 'bird':
         this.chirp(v);
         break;

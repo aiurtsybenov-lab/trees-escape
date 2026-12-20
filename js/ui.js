@@ -1,7 +1,7 @@
 'use strict';
 
 /* ============================================================
-   UI: screens, settings, HUD, hearts, floating popups, minimap
+   UI: screens, settings, HUD, hearts, popups, banners
    ============================================================ */
 
 const UI_ICONS = {
@@ -17,322 +17,24 @@ function _easeOutBack(x){
   return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2);
 }
 
-/* ---------------- minimap ---------------- */
-class MiniMap {
-  constructor(canvas, world){
-    this.canvas = canvas;
-    this.ctx = canvas.getContext('2d');
-    this.world = world;
-    this.W = canvas.width;
-    this.H = canvas.height;
-    const wx0 = -27, wx1 = 27, wz0 = -40.5, wz1 = 42.5;
-    this.s = Math.min(this.W / (wx1 - wx0), this.H / (wz1 - wz0));
-    this.ox = (this.W - (wx1 - wx0) * this.s) / 2 - wx0 * this.s;
-    this.oz = (this.H - (wz1 - wz0) * this.s) / 2 - wz0 * this.s;
-    this.bg = document.createElement('canvas');
-    this.bg.width = this.W;
-    this.bg.height = this.H;
-    this._typeColor = {
-      spruce: '#2f8f57',
-      oak: '#6fae3a',
-      birch: '#b9d95c',
-      pine: '#3f9b86',
-      willow: '#7cc47a'
-    };
-    this._renderBg();
-  }
-
-  X(x){ return this.ox + x * this.s; }
-  Z(z){ return this.oz + z * this.s; }
-
-  _roundRect(g, x, y, w, h, r){
-    const rr = Math.min(r, w / 2, h / 2);
-    g.beginPath();
-    g.moveTo(x + rr, y);
-    g.lineTo(x + w - rr, y);
-    g.quadraticCurveTo(x + w, y, x + w, y + rr);
-    g.lineTo(x + w, y + h - rr);
-    g.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
-    g.lineTo(x + rr, y + h);
-    g.quadraticCurveTo(x, y + h, x, y + h - rr);
-    g.lineTo(x, y + rr);
-    g.quadraticCurveTo(x, y, x + rr, y);
-    g.closePath();
-  }
-
-  _tracePath(g, close){
-    const pts = this.world.samples;
-    g.beginPath();
-    for (let i = 0; i < pts.length; i += 4){
-      const p = pts[i];
-      if (i === 0) g.moveTo(this.X(p.x), this.Z(p.z));
-      else g.lineTo(this.X(p.x), this.Z(p.z));
-    }
-    const last = pts[pts.length - 1];
-    g.lineTo(this.X(last.x), this.Z(last.z));
-    if (close) g.closePath();
-  }
-
-  _renderBg(){
-    const g = this.bg.getContext('2d');
-    const W = this.W, H = this.H, s = this.s, b = this.world.bounds;
-    const rnd = U.rng(0x51a7);
-
-    /* sky + meadow */
-    g.fillStyle = '#bfe7f4';
-    g.fillRect(0, 0, W, H);
-    const mx = this.X(b.cx - b.hx), mz = this.Z(b.cz - b.hz);
-    const mw = b.hx * 2 * s, mh = b.hz * 2 * s, mr = b.r * s;
-
-    g.save();
-    g.shadowColor = 'rgba(30, 70, 40, 0.28)';
-    g.shadowBlur = 10;
-    g.shadowOffsetY = 4;
-    this._roundRect(g, mx, mz, mw, mh, mr);
-    g.fillStyle = '#c9eaa2';
-    g.fill();
-    g.restore();
-    this._roundRect(g, mx, mz, mw, mh, mr);
-    g.lineWidth = 7;
-    g.strokeStyle = '#79bd63';
-    g.stroke();
-    this._roundRect(g, mx + 6, mz + 6, mw - 12, mh - 12, Math.max(4, mr - 6));
-    g.lineWidth = 2.5;
-    g.strokeStyle = 'rgba(255,255,255,0.6)';
-    g.setLineDash([9, 9]);
-    g.stroke();
-    g.setLineDash([]);
-
-    /* border forest dots */
-    const per = roundedPerimeter(b, 2.3, 3.1);
-    g.fillStyle = 'rgba(72, 140, 86, 0.85)';
-    for (const pt of per){
-      g.beginPath();
-      g.arc(this.X(pt[0]), this.Z(pt[1]), 5.2, 0, Math.PI * 2);
-      g.fill();
-    }
-    g.fillStyle = 'rgba(126, 190, 110, 0.9)';
-    for (let i = 0; i < per.length; i += 3){
-      const pt = per[i];
-      g.beginPath();
-      g.arc(this.X(pt[0]) - 1.2, this.Z(pt[1]) - 1.2, 2.2, 0, Math.PI * 2);
-      g.fill();
-    }
-
-    /* flowers inside the meadow, away from the path */
-    const samples = this.world.samples;
-    const fx = [], fcol = ['#ffffff', '#ffe066', '#ffb3d1', '#ffffff', '#ffd0e2'];
-    let guard = 0;
-    while (fx.length < 34 && guard++ < 400){
-      const x = b.cx - b.hx + 3 + rnd() * (b.hx * 2 - 6);
-      const z = b.cz - b.hz + 3 + rnd() * (b.hz * 2 - 6);
-      /* rounded rect check */
-      const qx = U.clamp(x - b.cx, -(b.hx - b.r), b.hx - b.r);
-      const qz = U.clamp(z - b.cz, -(b.hz - b.r), b.hz - b.r);
-      if (Math.hypot(x - b.cx - qx, z - b.cz - qz) > b.r - 3) continue;
-      let near = 1e9;
-      for (let i = 0; i < samples.length; i += 3){
-        const d = Math.hypot(x - samples[i].x, z - samples[i].z);
-        if (d < near) near = d;
-      }
-      if (near < 3.4) continue;
-      fx.push([x, z]);
-    }
-    for (let i = 0; i < fx.length; i++){
-      g.fillStyle = fcol[i % fcol.length];
-      g.beginPath();
-      g.arc(this.X(fx[i][0]), this.Z(fx[i][1]), 2.6, 0, Math.PI * 2);
-      g.fill();
-      g.fillStyle = 'rgba(240, 150, 40, 0.9)';
-      g.beginPath();
-      g.arc(this.X(fx[i][0]), this.Z(fx[i][1]), 1.1, 0, Math.PI * 2);
-      g.fill();
-    }
-
-    /* the path */
-    g.lineJoin = 'round';
-    g.lineCap = 'round';
-    this._tracePath(g, false);
-    g.lineWidth = (WORLD_CFG.PATH_HALF * 2 + 0.8) * s;
-    g.strokeStyle = '#cfa96a';
-    g.stroke();
-    this._tracePath(g, false);
-    g.lineWidth = WORLD_CFG.PATH_HALF * 2 * s;
-    g.strokeStyle = '#f8e7bc';
-    g.stroke();
-    this._tracePath(g, false);
-    g.lineWidth = 2.5;
-    g.strokeStyle = 'rgba(255, 255, 255, 0.65)';
-    g.setLineDash([8, 10]);
-    g.stroke();
-    g.setLineDash([]);
-
-    /* spawn plaza */
-    const sp = this.world.spawn;
-    g.fillStyle = '#f8e7bc';
-    g.strokeStyle = '#cfa96a';
-    g.lineWidth = 3;
-    g.beginPath();
-    g.arc(this.X(sp.x), this.Z(sp.z), 2.3 * s, 0, Math.PI * 2);
-    g.fill();
-    g.stroke();
-    /* start mark */
-    g.fillStyle = '#4f9ff0';
-    g.strokeStyle = '#2b3a4a';
-    g.lineWidth = 2.6;
-    g.beginPath();
-    g.arc(this.X(sp.x), this.Z(sp.z), 7, 0, Math.PI * 2);
-    g.fill();
-    g.stroke();
-
-    /* exit plaza */
-    const ex = this.world.exit;
-    g.fillStyle = '#ffe6a6';
-    g.strokeStyle = '#e29a3a';
-    g.lineWidth = 3.6;
-    g.beginPath();
-    g.arc(this.X(ex.x), this.Z(ex.z), ex.r * s + 2, 0, Math.PI * 2);
-    g.fill();
-    g.stroke();
-
-    /* rainbow arc behind the gate */
-    const gx = this.X(ex.x), gz = this.Z(ex.gateZ);
-    const rainbow = ['#ff6b6b', '#ff9f43', '#ffe066', '#6fd96a', '#5aa9ff', '#a78bfa'];
-    g.lineWidth = 3.4;
-    for (let i = 0; i < rainbow.length; i++){
-      g.strokeStyle = rainbow[i];
-      g.beginPath();
-      g.arc(gx, gz, 36 - i * 3.6, Math.PI * 1.08, Math.PI * 1.92);
-      g.stroke();
-    }
-    /* gate */
-    g.fillStyle = '#fff7e3';
-    g.strokeStyle = '#3b2a1e';
-    g.lineWidth = 3.2;
-    this._roundRect(g, gx - 15, gz - 8, 30, 14, 4);
-    g.fill();
-    g.stroke();
-  }
-
-  draw(player, trees, time, exit){
-    const g = this.ctx, W = this.W;
-    g.clearRect(0, 0, W, this.H);
-    g.drawImage(this.bg, 0, 0);
-
-    /* exit chevron pulse */
-    const ex = this.X(exit.x), ez = this.Z(exit.z);
-    const pulse = 0.5 + 0.5 * Math.sin(time * 4.2);
-    g.strokeStyle = 'rgba(255, 120, 70, ' + (0.55 + 0.4 * pulse).toFixed(3) + ')';
-    g.lineWidth = 4;
-    g.beginPath();
-    g.arc(ex, ez, 15 + pulse * 8, 0, Math.PI * 2);
-    g.stroke();
-    g.fillStyle = '#ff7a59';
-    g.strokeStyle = '#3b2a1e';
-    g.lineWidth = 3;
-    g.beginPath();
-    g.arc(ex, ez, 12, 0, Math.PI * 2);
-    g.fill();
-    g.stroke();
-    g.fillStyle = '#fff';
-    g.font = '700 17px "Balsamiq Sans", sans-serif';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.fillText('В', ex, ez + 1);
-
-    /* trees */
-    for (let i = 0; i < trees.length; i++){
-      const t = trees[i];
-      const th = t.threat();
-      const x = this.X(t.x), z = this.Z(t.z);
-      if (th === 2){
-        const p = 0.5 + 0.5 * Math.sin(time * 16 + i);
-        g.strokeStyle = 'rgba(255, 70, 54, ' + (0.45 + 0.4 * p).toFixed(3) + ')';
-        g.lineWidth = 3.4;
-        g.beginPath();
-        g.arc(x, z, 11 + p * 5, 0, Math.PI * 2);
-        g.stroke();
-      }
-      g.fillStyle = th === 2 ? '#ff4636' : (th === 1 ? '#ffb02e' : this._typeColor[t.type]);
-      g.strokeStyle = th ? '#4a2416' : '#2c3f24';
-      g.lineWidth = 2.4;
-      g.beginPath();
-      g.arc(x, z, 6.6, 0, Math.PI * 2);
-      g.fill();
-      g.stroke();
-      /* tiny highlight */
-      g.fillStyle = 'rgba(255,255,255,0.35)';
-      g.beginPath();
-      g.arc(x - 2, z - 2.2, 2, 0, Math.PI * 2);
-      g.fill();
-    }
-
-    /* player */
-    const px = this.X(player.x), pz = this.Z(player.z);
-    const fx = Math.sin(player.yaw), fz = Math.cos(player.yaw);
-    const rx = -fz, rz = fx;
-    g.fillStyle = 'rgba(255,255,255,0.85)';
-    g.beginPath();
-    g.arc(px, pz, 13.5, 0, Math.PI * 2);
-    g.fill();
-    if (player.invuln > 0 && Math.floor(time * 14) % 2 === 0) g.globalAlpha = 0.55;
-    g.fillStyle = player.alive ? '#ff9838' : '#b9ad9c';
-    g.strokeStyle = '#3b2a1e';
-    g.lineWidth = 3.2;
-    g.beginPath();
-    g.arc(px, pz, 10.5, 0, Math.PI * 2);
-    g.fill();
-    g.stroke();
-    /* little white lenses + direction tick */
-    g.fillStyle = '#ffffff';
-    g.strokeStyle = '#3b2a1e';
-    g.lineWidth = 1.8;
-    for (const s of [-1, 1]){
-      g.beginPath();
-      g.arc(px + fx * 2.5 + rx * s * 3.6, pz + fz * 2.5 + rz * s * 3.6, 2.7, 0, Math.PI * 2);
-      g.fill();
-      g.stroke();
-    }
-    g.strokeStyle = '#3b2a1e';
-    g.lineWidth = 3.4;
-    g.lineCap = 'round';
-    g.beginPath();
-    g.moveTo(px + fx * 12.5, pz + fz * 12.5);
-    g.lineTo(px + fx * 17.5, pz + fz * 17.5);
-    g.stroke();
-    g.globalAlpha = 1;
-  }
-}
-
-/* ============================================================
-   UI
-   ============================================================ */
 class UI {
   constructor(handlers){
-    this.h = handlers || {};
     const $ = (id) => document.getElementById(id);
-    this.screens = {
-      menu: $('screen-menu'),
-      settings: $('screen-settings'),
-      pause: $('screen-pause'),
-      dead: $('screen-dead'),
-      win: $('screen-win')
-    };
+    this.h = handlers || {};
     this.el = {
       hud: $('hud'),
       hearts: $('hearts'),
-      dashWrap: document.querySelector('.dash'),
       dashFill: $('dashFill'),
+      dashWrap: $('dashWrap'),
       objDist: $('objDist'),
       objU: $('objU'),
       objFill: $('objFill'),
+      btnMute: $('btnMute'),
+      btnPause: $('btnPause'),
       hint: $('hint'),
       vignette: $('vignette'),
       hitFlash: $('hitFlash'),
       popups: $('popups'),
-      btnMute: $('btnMute'),
-      btnPause: $('btnPause'),
-      minimap: $('minimap'),
       setVolume: $('setVolume'),
       setVolumeVal: $('setVolumeVal'),
       setShake: $('setShake'),
@@ -341,9 +43,20 @@ class UI {
       diffDesc: $('diffDesc'),
       howPanel: $('howPanel'),
       btnHow: $('btnHow'),
-      deadLine: $('deadLine'),
-      deadStats: $('deadStats'),
-      winStats: $('winStats')
+      winStats: $('winStats'),
+      deathBanner: $('deathBanner'),
+      deathSub: $('deathSub'),
+      toast: $('toast'),
+      toastTitle: $('toastTitle'),
+      toastSub: $('toastSub'),
+      cine: $('cine'),
+      fade: $('fade')
+    };
+    this.screens = {
+      menu: $('screen-menu'),
+      settings: $('screen-settings'),
+      pause: $('screen-pause'),
+      win: $('screen-win')
     };
     this.current = 'menu';
     this.settingsFrom = null;
@@ -356,6 +69,7 @@ class UI {
     this._damage = -1;
     this._low = false;
     this._hintFaded = false;
+    this._toastTimer = null;
 
     this._bind();
     this.setSettings(this._s);
@@ -364,10 +78,13 @@ class UI {
   }
 
   _bind(){
-    const $ = (id) => document.getElementById(id);
     const click = (id, fn) => {
-      const el = $(id);
-      if (el) el.addEventListener('click', (e) => { e.preventDefault(); if (this.h.click) this.h.click('ui'); fn(e); });
+      const el = document.getElementById(id);
+      if (el) el.addEventListener('click', (e) => {
+        e.preventDefault();
+        if (this.h.click) this.h.click('ui');
+        fn(e);
+      });
     };
     click('btnPlay', () => this.h.onPlay && this.h.onPlay());
     click('btnSettings', () => this.openSettings('menu'));
@@ -375,8 +92,7 @@ class UI {
     click('btnResume', () => this.h.onResume && this.h.onResume());
     click('btnPauseSettings', () => this.openSettings('pause'));
     click('btnPauseRestart', () => this.h.onRestart && this.h.onRestart());
-    click('btnRetry', () => this.h.onRestart && this.h.onRestart());
-    click('btnDeadMenu', () => this.h.onMenu && this.h.onMenu());
+    click('btnPauseMenu', () => this.h.onMenu && this.h.onMenu());
     click('btnAgain', () => this.h.onRestart && this.h.onRestart());
     click('btnWinMenu', () => this.h.onMenu && this.h.onMenu());
     click('btnMute', () => this.h.onMute && this.h.onMute());
@@ -424,7 +140,7 @@ class UI {
   showScreen(name){
     this.current = name || null;
     for (const k in this.screens){
-      this.screens[k].classList.toggle('hidden', k !== name);
+      if (this.screens[k]) this.screens[k].classList.toggle('hidden', k !== name);
     }
   }
 
@@ -444,15 +160,14 @@ class UI {
 
   settingsOpen(){ return this.current === 'settings'; }
 
-  showHud(v){ this.el.hud.classList.toggle('hidden', !v); }
+  showHud(v){ if (this.el.hud) this.el.hud.classList.toggle('hidden', !v); }
 
   /* ---------------- settings widgets ---------------- */
   setSettings(s){
     this._s = Object.assign({}, s);
     const vol = this.el.setVolume;
     const pct = Math.round((s.volume == null ? 0.7 : s.volume) * 100);
-    if (vol && document.activeElement !== vol) vol.value = String(pct);
-    if (vol && document.activeElement === vol) vol.value = String(pct);
+    if (vol) vol.value = String(pct);
     if (this.el.setVolumeVal) this.el.setVolumeVal.textContent = pct + '%';
     if (this.el.setShake){
       const on = !!s.shake;
@@ -477,8 +192,10 @@ class UI {
   }
 
   setMuteIcon(muted){
-    if (this.el.btnMute) this.el.btnMute.innerHTML = muted ? UI_ICONS.soundOff : UI_ICONS.soundOn;
-    if (this.el.btnMute) this.el.btnMute.title = muted ? 'Включить звук (M)' : 'Выключить звук (M)';
+    if (this.el.btnMute){
+      this.el.btnMute.innerHTML = muted ? UI_ICONS.soundOff : UI_ICONS.soundOn;
+      this.el.btnMute.title = muted ? 'Включить звук (M)' : 'Выключить звук (M)';
+    }
   }
 
   /* ---------------- HUD ---------------- */
@@ -612,6 +329,51 @@ class UI {
     }
   }
 
+  /* ---------------- banners / toasts ---------------- */
+  showDeathBanner(sub){
+    const el = this.el.deathBanner;
+    if (!el) return;
+    if (this.el.deathSub) this.el.deathSub.textContent = sub || '';
+    el.classList.remove('hidden');
+    el.classList.remove('show');
+    void el.offsetWidth;
+    el.classList.add('show');
+  }
+
+  hideDeathBanner(){
+    const el = this.el.deathBanner;
+    if (!el) return;
+    el.classList.add('hidden');
+    el.classList.remove('show');
+  }
+
+  toast(title, sub, ms){
+    const el = this.el.toast;
+    if (!el) return;
+    if (this._toastTimer) clearTimeout(this._toastTimer);
+    if (this.el.toastTitle) this.el.toastTitle.textContent = title || '';
+    if (this.el.toastSub) this.el.toastSub.textContent = sub || '';
+    el.classList.remove('hidden');
+    el.classList.remove('show');
+    void el.offsetWidth;
+    el.classList.add('show');
+    this._toastTimer = setTimeout(() => {
+      el.classList.remove('show');
+      el.classList.add('hidden');
+      this._toastTimer = null;
+    }, ms || 2300);
+  }
+
+  setCinematic(on){
+    if (!this.el.cine) return;
+    this.el.cine.classList.toggle('hidden', !on);
+  }
+
+  setFade(on){
+    if (!this.el.fade) return;
+    this.el.fade.classList.toggle('on', !!on);
+  }
+
   /* ---------------- end screens ---------------- */
   _fillStats(el, rows){
     if (!el) return;
@@ -620,12 +382,6 @@ class UI {
       html += '<div class="stat"><span>' + r[0] + '</span><b>' + r[1] + '</b></div>';
     }
     el.innerHTML = html;
-  }
-
-  showDead(rows, line){
-    this._fillStats(this.el.deadStats, rows || []);
-    if (this.el.deadLine) this.el.deadLine.textContent = line || 'Деревья оказались не такими уж добрыми.';
-    this.showScreen('dead');
   }
 
   showWin(rows){

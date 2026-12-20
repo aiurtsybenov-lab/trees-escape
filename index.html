@@ -13,8 +13,8 @@
     <!-- ===================== HUD ===================== -->
     <div id="hud" class="hidden">
       <div class="hud-tl">
-        <div id="hearts" class="hearts card-lite" aria-label="Здоровье"></div>
-        <div class="dash card-lite">
+        <div id="hearts" class="hearts card-lite" aria-label="Жизнь"></div>
+        <div id="dashWrap" class="dash card-lite">
           <span class="dash-label">РЫВОК</span>
           <div class="dash-bar"><div id="dashFill"></div></div>
           <span class="dash-key">ПРОБЕЛ</span>
@@ -35,9 +35,6 @@
       </div>
 
       <div class="hud-tr">
-        <div class="map-wrap card-lite">
-          <canvas id="minimap" width="296" height="424"></canvas>
-        </div>
         <div class="hud-btns">
           <button id="btnMute" class="icon-btn" title="Звук (M)" aria-label="Звук"></button>
           <button id="btnPause" class="icon-btn" title="Пауза (Esc)" aria-label="Пауза">
@@ -51,6 +48,16 @@
       </div>
       <div id="vignette"></div>
       <div id="hitFlash"></div>
+
+      <div id="toast" class="toast hidden">
+        <div id="toastTitle" class="toast-title"></div>
+        <div id="toastSub" class="toast-sub"></div>
+      </div>
+
+      <div id="deathBanner" class="death-banner hidden">
+        <div class="db-title">ТЕБЯ ПРИБИЛИ</div>
+        <div id="deathSub" class="db-sub">возвращаемся на чекпоинт…</div>
+      </div>
     </div>
 
     <div id="popups"></div>
@@ -71,7 +78,7 @@
           <div class="logo-sub"><span class="sun-dot"></span> солнечный побег по доброму лесу <span class="sun-dot"></span></div>
         </div>
 
-        <p class="menu-lead">Сегодня чудесный день! Птички поют, цветочки цветут, тропинка ведёт к выходу… а деревья очень, очень хотят тебя прибить.</p>
+        <p class="menu-lead">Пикник, солнце, тропинка впереди… а деревья уже приготовились. Одна жизнь, чекпоинты-флажки и очень длинный путь к выходу.</p>
 
         <div class="menu-buttons">
           <button id="btnPlay" class="btn btn-play">
@@ -86,10 +93,11 @@
 
         <button id="btnHow" class="btn-link">Как играть?</button>
         <div id="howPanel" class="how hidden">
-          <p><b>Цель:</b> дойти по тропинке до ворот «ВЫХОД». На мини-карте справа ты — оранжевая точка, выход — красный флажок.</p>
-          <p><b>Деревья не ходят</b>, но бьют больно: ёлка прибивает молотком вблизи, дуб стреляет из пистолета, берёза крутит ветви-вихрь, сосна сбрасывает шишки, ива хлещет корнями по линии.</p>
-          <p><b>Красные круги и полосы</b> на земле показывают, куда сейчас прилетит. Успей выйти из зоны или жми <b>Пробел</b> — во время рывка ты неуязвим.</p>
-          <p><b>Сердечки</b> слева сверху. Кончатся — начнёшь путь заново.</p>
+          <p><b>Цель:</b> пройти по длинной тропинке через лабиринт из живых изгородей и выйти в ворота «ВЫХОД».</p>
+          <p><b>Одна жизнь.</b> Любое попадание — и ты возвращаешься к последнему флажку-чекпоинту. Дошёл до флажка — прогресс сохранён.</p>
+          <p><b>Деревья не ходят</b>, но бьют без предупреждающих зон: ёлка — молотком, дуб — из пистолета, берёза — вихрем ветвей, сосна — шишками, ива — шипами из-под земли. Смотри на само дерево и не зевай.</p>
+          <p><b>Шишки и ёлка с неба</b> падают сверху — их выдаёт мягкая тень на земле. А в случайный момент целая ёлка может свалиться прямо на голову!</p>
+          <p><b>Управление:</b> WASD или стрелки, Shift — бег, Пробел — рывок (неуязвимость), Esc — пауза.</p>
         </div>
       </div>
 
@@ -111,9 +119,12 @@
           <label>Тряска экрана</label>
           <button id="setShake" class="toggle">ВКЛ</button>
         </div>
-        <div class="set-row">
-          <label>Зоны атак деревьев</label>
-          <button id="setZones" class="toggle">ВКЛ</button>
+        <div class="set-row col">
+          <div class="set-line">
+            <label>Тени падающих атак</label>
+            <button id="setZones" class="toggle">ВКЛ</button>
+          </div>
+          <div class="set-desc">Мягкая тень на земле под шишками и ёлкой, падающей с неба. Сами деревья больше не показывают зоны удара.</div>
         </div>
         <div class="set-row col">
           <label>Сложность</label>
@@ -139,32 +150,18 @@
           <button id="btnResume" class="btn btn-play">ПРОДОЛЖИТЬ</button>
           <button id="btnPauseSettings" class="btn btn-settings">НАСТРОЙКИ</button>
           <button id="btnPauseRestart" class="btn btn-restart">ЗАНОВО</button>
+          <button id="btnPauseMenu" class="btn btn-restart">В МЕНЮ</button>
         </div>
         <div class="key-hint">Esc — продолжить · R — заново</div>
-      </div>
-    </section>
-
-    <!-- ===================== DEAD ===================== -->
-    <section id="screen-dead" class="screen dim hidden">
-      <div class="card small-card dead-card">
-        <div class="stamp">ПРИБИТ ТРЕМЯ ДЕРЕВЬЯМИ</div>
-        <h2>ТЕБЯ ПРИБИЛИ</h2>
-        <p id="deadLine" class="card-sub">Деревья оказались не такими уж добрыми.</p>
-        <div id="deadStats" class="stats"></div>
-        <div class="menu-buttons">
-          <button id="btnRetry" class="btn btn-play">ПОПРОБОВАТЬ СНОВА</button>
-          <button id="btnDeadMenu" class="btn btn-restart">В МЕНЮ</button>
-        </div>
-        <div class="key-hint">R или Enter — ещё раз</div>
       </div>
     </section>
 
     <!-- ===================== WIN ===================== -->
     <section id="screen-win" class="screen dim win-screen hidden">
       <div class="card small-card win-card">
-        <div class="win-ribbon">УРОВЕНЬ ПРОЙДЕН</div>
-        <h2>ТЫ ВЫБРАЛСЯ!</h2>
-        <p class="card-sub">Солнце светит, птички поют… а ты живой. Наверное.</p>
+        <div class="win-ribbon">ФИНАЛ</div>
+        <h2>ТЫ ВЫШЕЛ ИЗ ЛЕСА?</h2>
+        <p class="card-sub">Казалось, всё позади: ворота, дорога, свобода… но у леса были другие планы.</p>
         <div id="winStats" class="stats"></div>
         <div class="menu-buttons">
           <button id="btnAgain" class="btn btn-play">ЕЩЁ РАЗ</button>
@@ -173,6 +170,14 @@
         <div class="key-hint">R или Enter — ещё раз</div>
       </div>
     </section>
+
+    <!-- ===================== CINEMATIC OVERLAY ===================== -->
+    <div id="cine" class="hidden" aria-hidden="true">
+      <div class="cine-bar cine-top"></div>
+      <div class="cine-bar cine-bottom"></div>
+      <div class="cine-skip">Enter / Пробел — пропустить</div>
+    </div>
+    <div id="fade"></div>
   </div>
 
   <script src="vendor/three.min.js"></script>
@@ -181,6 +186,7 @@
   <script src="js/world.js"></script>
   <script src="js/trees.js"></script>
   <script src="js/player.js"></script>
+  <script src="js/cutscene.js"></script>
   <script src="js/ui.js"></script>
   <script src="js/main.js"></script>
 </body>

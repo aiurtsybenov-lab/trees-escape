@@ -96,6 +96,25 @@ const U = {
     return tex;
   },
 
+  /* soft dark blob used as a shadow under objects falling from the sky */
+  shadowTexture(){
+    if (this._shadowTex) return this._shadowTex;
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d');
+    const grd = g.createRadialGradient(64, 64, 4, 64, 64, 62);
+    grd.addColorStop(0, 'rgba(22, 34, 18, 0.9)');
+    grd.addColorStop(0.42, 'rgba(22, 34, 18, 0.6)');
+    grd.addColorStop(0.78, 'rgba(22, 34, 18, 0.2)');
+    grd.addColorStop(1, 'rgba(22, 34, 18, 0)');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 128, 128);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this._shadowTex = tex;
+    return tex;
+  },
+
   /* flat cartoon shading ramp: three crisp steps */
   toonRamp(){
     if (this._toonRamp) return this._toonRamp;

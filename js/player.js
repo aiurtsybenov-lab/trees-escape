@@ -22,8 +22,8 @@ class Player {
     this.vx = 0;
     this.vz = 0;
     this.yaw = Math.PI;
-    this.maxHp = 4;
-    this.hp = 4;
+    this.maxHp = 1;
+    this.hp = 1;
     this.alive = true;
     this.invuln = 0;
     this.hitFlash = 0;
@@ -89,9 +89,6 @@ class Player {
     model.add(part(GEO.sphere, M(0xffb45c), 0, 1.06, 0.22, 0.3, 0.32, 0.2));
     model.add(part(GEO.sphere, M(0xee852a), 0, 1.44, -0.2, 0.3, 0.2, 0.24));
     model.add(part(GEO.box, M(0xe07a26), 0, 0.9, 0.385, 0.34, 0.05, 0.05));
-    /* little red backpack */
-    model.add(part(GEO.sphere, M(0xe2574c), 0, 1.14, -0.4, 0.32, 0.38, 0.22));
-    model.add(part(GEO.sphere, M(0xc4453d), 0, 1.02, -0.53, 0.2, 0.17, 0.1));
 
     /* --- arms --- */
     const mkArm = (s) => {
@@ -319,6 +316,7 @@ class Player {
 
   collide(){
     this.world.clampPoint(this, WORLD_CFG.INSET);
+    this.world.resolveWalls(this, PLAYER_CFG.RADIUS);
     const trees = this.game.trees;
     for (let i = 0; i < trees.length; i++){
       const t = trees[i];
@@ -332,6 +330,7 @@ class Player {
         this.z += dz * push;
       }
     }
+    this.world.resolveWalls(this, PLAYER_CFG.RADIUS);
     this.world.clampPoint(this, WORLD_CFG.INSET);
   }
 
