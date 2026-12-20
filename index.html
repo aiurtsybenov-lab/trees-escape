@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ЛЕС НЕНАВИДИТ ТЕБЯ</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<canvas id="game"></canvas>
+<div id="vignette"></div>
+<div id="danger"></div>
+
+<div id="hud" class="hidden">
+  <div class="objective">
+    <div class="obj-title">ВЫБРАТЬСЯ ИЗ ЛЕСА</div>
+    <div class="obj-line"><span>до выхода</span><b id="exitDist">— м</b></div>
+    <div class="obj-line"><span>уничтожено</span><b id="killCount">0 / 8</b></div>
+    <div class="bar"><div id="killBar"></div></div>
+    <div class="exit-state locked" id="exitState">выход закрыт</div>
+  </div>
+
+  <div class="compass">
+    <div class="compass-dial"><div class="compass-needle" id="compassArrow"></div></div>
+    <div class="compass-label">ВЫХОД</div>
+  </div>
+
+  <div id="toasts"></div>
+
+  <div id="reticle">
+    <div class="dot"></div>
+    <div id="targetHint"></div>
+  </div>
+
+  <div class="stamina">
+    <span class="stamina-label">СИЛЫ</span>
+    <div class="stamina-bar"><div id="staminaFill"></div></div>
+  </div>
+
+  <div class="items">
+    <div class="item" id="itemPoke">
+      <span class="key">Q</span>
+      <span class="item-name">ТКНУТЬ</span>
+      <span class="item-sub">ПКМ</span>
+    </div>
+    <div class="item" id="itemLure">
+      <span class="key">E</span>
+      <span class="item-name">ПРИМАНКА</span>
+      <span class="item-sub">ЛКМ</span>
+      <div class="lure-fill" id="lureFill"></div>
+    </div>
+  </div>
+</div>
+
+<button id="btnMute" class="mute" title="Звук (M)">ЗВУК: ВКЛ</button>
+
+<div id="overlay" class="overlay">
+  <div class="screen active" id="screen-menu">
+    <div class="panel menu-panel">
+      <div class="kicker">побег из живого леса</div>
+      <h1 class="title">ЛЕС<span>НЕНАВИДИТ</span>ТЕБЯ</h1>
+      <p class="lead">Ты заблудился в чаще, которая не собирается тебя отпускать. Деревья следят. Деревья крадутся. Деревья голодны.</p>
+      <p class="goal">Уничтожь <b>8 деревьев</b> и дойди до <b>светящегося выхода</b>.</p>
+      <div class="controls">
+        <div class="ctrl"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><span>идти</span></div>
+        <div class="ctrl"><kbd>Shift</kbd><span>бежать</span></div>
+        <div class="ctrl"><kbd>Пробел</kbd><span>рывок</span></div>
+        <div class="ctrl"><kbd>Мышь</kbd><span>смотреть</span></div>
+        <div class="ctrl"><kbd>Q</kbd><kbd>ПКМ</kbd><span>разозлить</span></div>
+        <div class="ctrl"><kbd>E</kbd><kbd>ЛКМ</kbd><span>приманить</span></div>
+      </div>
+      <ul class="tips">
+        <li>Дерево крадётся к тебе, пока ты на него не смотришь.</li>
+        <li>Взгляд удерживает его. Ткни его — и оно погонится за тобой.</li>
+        <li>Разозлённое дерево можно приманить на огонёк: оно бросится туда и сожрёт себя.</li>
+      </ul>
+      <button class="btn" id="btnStart">ВОЙТИ В ЛЕС</button>
+      <div class="footnote">Наушники рекомендуются · звук синтезируется в реальном времени</div>
+    </div>
+  </div>
+
+  <div class="screen" id="screen-pause">
+    <div class="panel small">
+      <div class="kicker">лес ждёт</div>
+      <h2>ПАУЗА</h2>
+      <p class="lead">Деревья замерли. Наверное, они просто ждут, когда ты снова пойдёшь.</p>
+      <button class="btn" id="btnResume">ПРОДОЛЖИТЬ</button>
+      <div class="hintline">Esc — пауза · M — звук</div>
+    </div>
+  </div>
+
+  <div class="screen" id="screen-dead">
+    <div class="panel small dead">
+      <div class="kicker">лес тебя догнал</div>
+      <h2>ТЕБЯ ПОЙМАЛИ</h2>
+      <p class="lead">Корни сомкнулись. Лес снова стал тихим — но ненадолго.</p>
+      <div class="stats">
+        <div><span class="stat-num" id="deadTime">0:00</span><span class="stat-lab">продержался</span></div>
+        <div><span class="stat-num" id="deadKills">0 / 8</span><span class="stat-lab">деревьев</span></div>
+        <div><span class="stat-num" id="deadDist">— м</span><span class="stat-lab">до выхода</span></div>
+      </div>
+      <button class="btn" id="btnRetry">ПОПРОБОВАТЬ СНОВА</button>
+      <div class="hintline">R или Enter — ещё раз</div>
+    </div>
+  </div>
+
+  <div class="screen" id="screen-win">
+    <div class="panel small win">
+      <div class="kicker">ты вырвался</div>
+      <h2>ТЫ ВЫБРАЛСЯ</h2>
+      <p class="lead">Свет обнял тебя, и лес остался позади. Где-то за спиной корни всё ещё тянутся к твоим следам.</p>
+      <div class="stats">
+        <div><span class="stat-num" id="winTime">0:00</span><span class="stat-lab">в лесу</span></div>
+        <div><span class="stat-num" id="winKills">0 / 8</span><span class="stat-lab">деревьев</span></div>
+        <div><span class="stat-num" id="winDist">— м</span><span class="stat-lab">до выхода</span></div>
+      </div>
+      <button class="btn" id="btnAgain">ЕЩЁ РАЗ</button>
+      <div class="hintline">R или Enter — новый побег</div>
+    </div>
+  </div>
+</div>
+
+<script src="vendor/three.min.js"></script>
+<script src="js/utils.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/terrain.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
