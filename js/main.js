@@ -1,1024 +1,689 @@
 'use strict';
 
-(function(){
+/* ============================================================
+   Лес ненавидит тебя: солнечный побег
+   main.js — состояние игры, ввод, камера, пули, HUD-цикл
+   ============================================================ */
 
-  /* ============================================================
-     CONFIG
-     ============================================================ */
-  const CFG = {
-    EYE: 1.72,
-    WALK: 4.9,
-    SPRINT: 8.0,
-    STAMINA_MAX: 100,
-    SPRINT_COST: 24,
-    STAMINA_REGEN: 21,
-    SPRINT_MIN: 25,
-    DASH_COST: 22,
-    DASH_TIME: 0.24,
-    DASH_SPEED: 15,
-    DASH_CD: 1.0,
-    PLAYER_RADIUS: 0.42,
-    POKE_RANGE: 24,
-    LURE_RANGE: 28,
-    LURE_MIN: 5,
-    KILL_REQ: FOREST_CFG.KILL_REQ,
-    EXIT_RADIUS: 3.1,
-    MOUSE_SENS: 0.0022,
-    FOV: 74
-  };
+const DIFFS = {
+  kind:   { key: 'kind',   label: 'Добрый лес', speed: 0.8,  hearts: 5, desc: '5 сердечек. Деревья медленные, ленивые и почти вежливые.' },
+  normal: { key: 'normal', label: 'Обычный',    speed: 1.0,  hearts: 4, desc: '4 сердечка. Честный солнечный лес — как задумано.' },
+  evil:   { key: 'evil',   label: 'Кошмар',     speed: 1.28, hearts: 3, desc: '3 сердечка. Деревья в ярости и бьют очень быстро.' }
+};
 
-  const State = { MENU: 'menu', PLAYING: 'playing', PAUSED: 'paused', DEAD: 'dead', WIN: 'win' };
-  const FOG_COLOR = 0x0a171c;
+const DEFAULT_SETTINGS = { volume: 0.7, muted: false, shake: true, zones: true, difficulty: 'normal' };
+const SETTINGS_KEY = 'les_sunny_settings_v1';
 
-  /* ============================================================
-     RENDERER / SCENE
-     ============================================================ */
-  const canvas = document.getElementById('game');
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
+const CAM = {
+  OY: 24.5,
+  OZ: 14.8,
+  LOOK_Y: 0.55,
+  LOOK_AHEAD: 3.2,
+  MENU_OY: 27.5,
+  MENU_OZ: 18.0,
+  MENU_LOOK_AHEAD: 4.6,
+  FOLLOW: 6.5,
+  FOV: 40
+};
 
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(FOG_COLOR);
-  scene.fog = new THREE.Fog(FOG_COLOR, 4, 56);
+const DEAD_LINES = [
+  'Деревья оказались не такими уж добрыми.',
+  'Ёлки не любят, когда к ним подходят так близко.',
+  'Солнце светило. Птички пели. Деревья били.',
+  'Ты был хорошим неудачником. Лес это оценил.',
+  'Дуб просил передать: «ПИФ-ПАФ».',
+  'В следующий раз попробуй обходить деревья стороной.'
+];
 
-  const camera = new THREE.PerspectiveCamera(CFG.FOV, window.innerWidth / window.innerHeight, 0.08, 320);
-  camera.rotation.order = 'YXZ';
+/* ---------------- module state ---------------- */
+let renderer = null;
+let scene = null;
+let camera = null;
+let world = null;
+let player = null;
+let trees = [];
+let game = null;
+let ui = null;
+let minimap = null;
+let sfx = null;
 
-  const hemi = new THREE.HemisphereLight(0x9fc8e8, 0x16251c, 0.95);
-  scene.add(hemi);
-  const moon = new THREE.DirectionalLight(0xb9d2ff, 1.25);
-  moon.position.set(28, 46, 18);
-  scene.add(moon);
-  const fill = new THREE.DirectionalLight(0x3d6f4e, 0.5);
-  fill.position.set(-22, 16, -30);
-  scene.add(fill);
+let state = 'menu';
+let settings = loadSettings();
+let time = 0;
+let runTime = 0;
+let menuT = 0;
+let hitsTaken = 0;
+let deathTimer = 0;
+let winFxT = 0;
+let camShake = 0;
+let viewW = 1;
+let viewH = 1;
+let frozen = false;
+let god = false;
+let overviewMode = false;
+let dashQueued = false;
+let last = 0;
+let bullets = [];
+let inited = false;
 
-  /* ---------- ground ---------- */
-  function makeGroundTexture(){
-    const c = document.createElement('canvas');
-    c.width = c.height = 256;
-    const g = c.getContext('2d');
-    g.fillStyle = '#1b2b22';
-    g.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 2600; i++){
-      const x = Math.random() * 256;
-      const y = Math.random() * 256;
-      const r = Math.random() * 2.6 + 0.4;
-      const v = Math.random();
-      if (v < 0.55){
-        g.fillStyle = 'rgba(14,34,22,' + (0.1 + Math.random() * 0.25).toFixed(3) + ')';
-      } else {
-        g.fillStyle = 'rgba(54,80,46,' + (0.07 + Math.random() * 0.17).toFixed(3) + ')';
+const keys = Object.create(null);
+const camFocus = { x: 0, z: 0 };
+const _pv = new THREE.Vector3();
+const _zeroInput = { mx: 0, mz: 0, run: false, dash: false };
+
+/* ---------------- settings ---------------- */
+function loadSettings(){
+  const s = Object.assign({}, DEFAULT_SETTINGS);
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (raw){
+      const o = JSON.parse(raw);
+      if (o && typeof o === 'object'){
+        if (typeof o.volume === 'number' && isFinite(o.volume)) s.volume = U.clamp(o.volume, 0, 1);
+        if (typeof o.muted === 'boolean') s.muted = o.muted;
+        if (typeof o.shake === 'boolean') s.shake = o.shake;
+        if (typeof o.zones === 'boolean') s.zones = o.zones;
+        if (typeof o.difficulty === 'string' && DIFFS[o.difficulty]) s.difficulty = o.difficulty;
       }
-      g.beginPath();
-      g.arc(x, y, r, 0, Math.PI * 2);
-      g.fill();
     }
-    for (let i = 0; i < 130; i++){
-      const x = Math.random() * 256;
-      const y = Math.random() * 256;
-      g.fillStyle = 'rgba(120,94,48,' + (0.08 + Math.random() * 0.18).toFixed(3) + ')';
-      g.beginPath();
-      g.ellipse(x, y, 1 + Math.random() * 2, 0.6 + Math.random(), Math.random() * 3, 0, Math.PI * 2);
-      g.fill();
+  } catch (e){ /* localStorage may be unavailable on file:// in some browsers */ }
+  return s;
+}
+
+function saveSettings(){
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings)); } catch (e){}
+}
+
+function pushSoundSettings(){
+  if (!sfx) return;
+  sfx.setVolume(settings.volume);
+  sfx.setMuted(settings.muted);
+}
+
+function applySettingsLive(){
+  pushSoundSettings();
+  if (ui){
+    ui.setSettings(settings);
+    ui.setMuteIcon(settings.muted);
+  }
+  if (player && game){
+    player.setMaxHp(game.diff.hearts);
+    if (state === 'paused'){
+      player.hp = player.maxHp;
+      ui.setHearts(player.hp, player.maxHp);
+    } else if (player.hp > player.maxHp){
+      player.hp = player.maxHp;
     }
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(28, 28);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
-    return tex;
   }
+}
 
-  const groundGeo = new THREE.CircleGeometry(96, 64);
-  groundGeo.rotateX(-Math.PI / 2);
-  const ground = new THREE.Mesh(
-    groundGeo,
-    new THREE.MeshLambertMaterial({ map: makeGroundTexture() })
-  );
-  scene.add(ground);
+function setSetting(key, val){
+  if (key === 'volume') settings.volume = U.clamp(Number(val) || 0, 0, 1);
+  else if (key === 'muted') settings.muted = !!val;
+  else if (key === 'shake') settings.shake = !!val;
+  else if (key === 'zones') settings.zones = !!val;
+  else if (key === 'difficulty') settings.difficulty = DIFFS[val] ? val : 'normal';
+  else return;
+  saveSettings();
+  applySettingsLive();
+}
 
-  /* ============================================================
-     WORLD / ACTORS
-     ============================================================ */
-  const forest = new Forest(scene);
-  const ui = new UI();
-  const sfx = new Sfx();
+function toggleMute(){
+  setSetting('muted', !settings.muted);
+  if (!settings.muted && sfx) sfx.play('ui');
+}
 
-  const initialYaw = Math.atan2(-forest.exit.x, -forest.exit.z);
+/* ---------------- game helpers used by trees & player ---------------- */
+function volAt(x, z){
+  const d = Math.hypot(x - camFocus.x, z - camFocus.z);
+  return U.clamp(1 - d / 34, 0.12, 1);
+}
 
-  const player = {
-    x: 0, z: 0,
-    yaw: initialYaw,
-    pitch: 0.03,
-    vx: 0, vz: 0,
-    stamina: CFG.STAMINA_MAX,
-    staminaDelay: 0,
-    exhausted: false,
-    dashT: 0,
-    dashCd: 0,
-    dashX: 0, dashZ: 0,
-    bobPhase: 0,
-    shake: 0
-  };
+function shake(amount){
+  camShake = Math.min(1.5, Math.max(camShake, amount || 0));
+}
 
-  let state = State.MENU;
-  let time = 0;
-  let runTime = 0;
-  let kills = 0;
-  let exitUnlocked = false;
-  let pokeCd = 0;
-  let stepTimer = 0;
-  let boundaryMsgAt = -99;
-  let exitMsgAt = -99;
-  let deadT = 0;
-  let lastFrame = performance.now();
-  let lastWakeSfx = -99;
-  let lockHintShown = false;
-  let frozen = false;
+function popup(text, x, y, z, color, size){
+  if (!ui) return;
+  ui.popup(_pv.set(x, y, z), text, color, size || 1);
+}
 
-  const keys = Object.create(null);
-
-  /* ============================================================
-     RAYCASTING / AIM
-     ============================================================ */
-  const raycaster = new THREE.Raycaster();
-  raycaster.far = 30;
-  const CENTER = new THREE.Vector2(0, 0);
-  let aimTree = null;
-  const view = { fx: 0, fz: -1, cos: Math.cos(0.72), range: 36 };
-
-  /* ============================================================
-     LURE FLARE
-     ============================================================ */
-  const lure = {
-    active: false,
-    timer: 0,
-    maxTimer: 1,
-    target: null,
-    x: 0, z: 0,
-    throwT: 0,
-    startX: 0, startY: 0, startZ: 0
-  };
-
-  const flare = new THREE.Group();
-  const flareOrb = new THREE.Mesh(
-    new THREE.SphereGeometry(0.2, 10, 8),
-    new THREE.MeshBasicMaterial({ color: 0xffe0a8, fog: false, toneMapped: false })
-  );
-  const flareHalo = new THREE.Mesh(
-    new THREE.SphereGeometry(0.55, 12, 10),
-    new THREE.MeshBasicMaterial({
-      color: 0xff9a4a,
-      transparent: true,
-      opacity: 0.2,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      fog: false
-    })
-  );
-  const flareLight = new THREE.PointLight(0xff9a4a, 0, 16, 2);
-  flareLight.position.y = 0.4;
-  flare.add(flareOrb);
-  flare.add(flareHalo);
-  flare.add(flareLight);
-  flare.visible = false;
-  scene.add(flare);
-
-  const flareRing = new THREE.Mesh(
-    new THREE.RingGeometry(1.25, 1.55, 44),
-    new THREE.MeshBasicMaterial({
-      color: 0xffb066,
-      transparent: true,
-      opacity: 0.6,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-      fog: false
-    })
-  );
-  flareRing.rotation.x = -Math.PI / 2;
-  flareRing.position.y = 0.07;
-  flareRing.visible = false;
-  scene.add(flareRing);
-
-  /* ============================================================
-     HELPERS
-     ============================================================ */
-  function distToExit(){
-    return Math.hypot(forest.exit.x - player.x, forest.exit.z - player.z);
-  }
-
-  function requestLock(){
-    if (!canvas.requestPointerLock) return;
-    try {
-      const p = canvas.requestPointerLock();
-      if (p && typeof p.catch === 'function') p.catch(() => {});
-    } catch (e) { /* ignore */ }
-    setTimeout(() => {
-      if (state === State.PLAYING && document.pointerLockElement !== canvas && !lockHintShown){
-        lockHintShown = true;
-        ui.toast('Захват мыши недоступен. Крути обзор перетаскиванием мыши или стрелками.', 'info', 6);
-      }
-    }, 900);
-  }
-
-  function clearKeys(){
-    for (const k in keys) keys[k] = false;
-  }
-
-  function updateCameraImmediate(){
-    camera.position.set(player.x, CFG.EYE, player.z);
-    camera.rotation.set(player.pitch, player.yaw, 0);
-    camera.fov = CFG.FOV;
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-  }
-
-  /* ============================================================
-     RUN LIFECYCLE
-     ============================================================ */
-  function resetRun(){
-    player.x = 0;
-    player.z = 0;
-    player.yaw = initialYaw;
-    player.pitch = 0.03;
-    player.vx = 0;
-    player.vz = 0;
-    player.stamina = CFG.STAMINA_MAX;
-    player.staminaDelay = 0;
-    player.exhausted = false;
-    player.dashT = 0;
-    player.dashCd = 0;
-    player.bobPhase = 0;
-    player.shake = 0;
-
-    kills = 0;
-    runTime = 0;
-    pokeCd = 0;
-    stepTimer = 0;
-    exitUnlocked = false;
-    deadT = 0;
-    aimTree = null;
-
-    forest.onEvent = handleForestEvent;
-    forest.reset();
-    endLure(false);
-    clearKeys();
-
-    ui.setKills(0, CFG.KILL_REQ);
-    ui.setExitUnlocked(false);
-    ui.setStamina(1);
-    ui.setLure(false, 0);
-    ui.setTarget('', '');
-    ui.setDanger(0);
-    updateCameraImmediate();
-  }
-
-  function startRun(){
-    sfx.init();
-    sfx.resume();
-    sfx.startAmbient();
-    sfx.play('ui');
-    resetRun();
-    state = State.PLAYING;
-    ui.showScreen(null);
-    lastFrame = performance.now();
-    requestLock();
-  }
-
-  function resumeGame(){
-    if (state !== State.PAUSED) return;
-    sfx.init();
-    sfx.resume();
-    sfx.play('ui');
-    state = State.PLAYING;
-    ui.showScreen(null);
-    lastFrame = performance.now();
-    requestLock();
-  }
-
-  function restartRun(){
-    sfx.init();
-    sfx.resume();
-    sfx.startAmbient();
-    sfx.play('ui');
-    resetRun();
-    state = State.PLAYING;
-    ui.showScreen(null);
-    lastFrame = performance.now();
-    requestLock();
-  }
-
-  function pauseGame(){
-    if (state !== State.PLAYING) return;
-    state = State.PAUSED;
-    clearKeys();
-    ui.setTarget('', '');
-    ui.setDanger(0);
-    ui.showScreen('pause');
-    if (document.pointerLockElement === canvas) document.exitPointerLock();
-    sfx.play('ui');
-  }
-
-  function die(){
-    if (state !== State.PLAYING) return;
-    state = State.DEAD;
-    deadT = 0;
-    player.shake = 1;
-    ui.setDanger(0.9);
-    ui.setTarget('', '');
-    endLure(true);
+function hitPlayer(source){
+  if (state !== 'playing' || god) return;
+  const sx = source && source.x != null ? source.x : player.x + 1;
+  const sz = source && source.z != null ? source.z : player.z;
+  const ok = player.takeHit(1, sx, sz);
+  if (!ok) return;
+  hitsTaken++;
+  camShake = Math.min(1.5, Math.max(camShake, 0.6));
+  sfx.play('hurt');
+  ui.setHearts(player.hp, player.maxHp);
+  if (player.hp > 0){
+    ui.popup(_pv.set(player.x, 2.85, player.z), U.pick(['ОЙ!', 'АЙ!', 'ОХ!', 'МАМА!']), '#ff6b5e', 1.25);
+  } else {
     sfx.play('death');
-    if (document.pointerLockElement === canvas) document.exitPointerLock();
-    ui.fillStats('dead', runTime, kills, CFG.KILL_REQ, distToExit());
-    ui.showScreen('dead');
+    ui.popup(_pv.set(player.x, 2.95, player.z), U.pick(['ВСЁ...', 'КАПЕЦ!', 'НУ ВОТ...']), '#ff6b5e', 1.4);
   }
+}
 
-  function win(){
-    if (state !== State.PLAYING) return;
-    state = State.WIN;
-    endLure(true);
-    ui.setDanger(0);
-    ui.setTarget('', '');
-    if (document.pointerLockElement === canvas) document.exitPointerLock();
-    sfx.play('win');
-    ui.fillStats('win', runTime, kills, CFG.KILL_REQ, distToExit());
-    ui.showScreen('win');
-  }
+function spawnBullet(owner, x, z, dx, dz, speed){
+  const mesh = new THREE.Mesh(GEO.sphere, glow(0xffe45c));
+  mesh.scale.set(0.24, 0.24, 0.64);
+  mesh.position.set(x, 2.05, z);
+  mesh.rotation.y = Math.atan2(dx, dz);
+  scene.add(mesh);
+  bullets.push({ owner: owner, mesh: mesh, x: x, z: z, dx: dx, dz: dz, speed: speed, life: 1.5, trail: 0 });
+}
 
-  /* ============================================================
-     FOREST EVENTS
-     ============================================================ */
-  function handleForestEvent(e){
-    if (e.type === 'wake'){
-      const d = Math.hypot(e.x - player.x, e.z - player.z);
-      if (d < 36 && time - lastWakeSfx > 0.2){
-        lastWakeSfx = time;
-        sfx.play('wake', { vol: U.clamp(1 - d / 46, 0.12, 1) });
-      }
-      if (e.fromPoke) player.shake = Math.max(player.shake, 0.35);
-    } else if (e.type === 'eatStart'){
-      sfx.play('eatStart', { vol: 0.9 });
-      player.shake = Math.max(player.shake, 0.4);
-      forest.particles.burst(e.x, 1.4, e.z, 12, [0xffa54a, 0xff6a3d, 0x7fae52], 3, 5);
-    } else if (e.type === 'eaten'){
-      sfx.play('eaten');
-      player.shake = Math.max(player.shake, 0.35);
-      onTreeEaten();
-    } else if (e.type === 'kill'){
-      die();
+function removeBullet(i){
+  const b = bullets[i];
+  if (!b) return;
+  scene.remove(b.mesh);
+  bullets.splice(i, 1);
+}
+
+function updateBullets(dt){
+  for (let i = bullets.length - 1; i >= 0; i--){
+    const b = bullets[i];
+    b.x += b.dx * b.speed * dt;
+    b.z += b.dz * b.speed * dt;
+    b.life -= dt;
+    b.mesh.position.set(b.x, 2.05, b.z);
+    b.trail -= dt;
+    if (b.trail <= 0){
+      b.trail = 0.035;
+      world.fx.spawn(b.x - b.dx * 0.4 + (Math.random() - 0.5) * 0.12, 2.05 + (Math.random() - 0.5) * 0.12, b.z - b.dz * 0.4 + (Math.random() - 0.5) * 0.12, -b.dx * 1.4, 0.5, -b.dz * 1.4, 0xffe066, 0.24, 0);
     }
-  }
-
-  function onTreeEaten(){
-    kills++;
-    ui.setKills(kills, CFG.KILL_REQ);
-    if (kills >= CFG.KILL_REQ && !exitUnlocked){
-      exitUnlocked = true;
-      forest.setExitUnlocked(true);
-      ui.setExitUnlocked(true);
-      sfx.play('unlock');
-      ui.toast('ВЫХОД ОТКРЫТ. Беги к свету!', 'good', 5);
-    } else if (!exitUnlocked){
-      ui.toast('Дерево уничтожено · осталось ' + (CFG.KILL_REQ - kills), 'good', 2.2);
-    }
-  }
-
-  /* ============================================================
-     INPUT
-     ============================================================ */
-  addEventListener('keydown', (e) => {
-    const code = e.code;
-
-    if (code === 'KeyM'){
-      sfx.init();
-      sfx.resume();
-      const muted = sfx.toggleMute();
-      ui.setMuted(muted);
-      if (!muted) sfx.play('ui');
-      return;
-    }
-
-    if (code === 'Escape'){
-      if (state === State.PLAYING && document.pointerLockElement !== canvas) pauseGame();
-      return;
-    }
-
-    if (state === State.PLAYING){
-      keys[code] = true;
-      if (code === 'KeyQ' && !e.repeat) doPoke();
-      if (code === 'KeyE' && !e.repeat) doLure();
-      if (code === 'Space' && !e.repeat){
-        e.preventDefault();
-        tryDash();
-      }
-      if (code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight'){
-        e.preventDefault();
-      }
-    } else if (state === State.DEAD || state === State.WIN){
-      if ((code === 'KeyR' || code === 'Enter') && !e.repeat) restartRun();
-    } else if (state === State.MENU){
-      if ((code === 'Enter' || code === 'Space') && !e.repeat){
-        e.preventDefault();
-        startRun();
+    let dead = b.life <= 0 || b.x < -30 || b.x > 30 || b.z < -46 || b.z > 48;
+    if (!dead){
+      for (let j = 0; j < trees.length; j++){
+        const t = trees[j];
+        if (t === b.owner) continue;
+        if (Math.hypot(t.x - b.x, t.z - b.z) < t.blockR * 0.82 + 0.12){
+          dead = true;
+          world.fx.burst(b.x, 2.05, b.z, 8, [0xfff27a, 0xffd23f, 0xffffff, 0xffa94d], 4.5, 1.8, 0.4, 7);
+          sfx.play('thock', { vol: Math.max(0.2, volAt(b.x, b.z)) });
+          break;
+        }
       }
     }
-  });
-
-  addEventListener('keyup', (e) => {
-    keys[e.code] = false;
-  });
-
-  addEventListener('blur', () => {
-    clearKeys();
-  });
-
-  addEventListener('mousemove', (e) => {
-    if (state !== State.PLAYING) return;
-    const locked = document.pointerLockElement === canvas;
-    if (!locked && !dragging) return;
-    player.yaw -= (e.movementX || 0) * CFG.MOUSE_SENS;
-    player.pitch = U.clamp(player.pitch - (e.movementY || 0) * CFG.MOUSE_SENS, -1.25, 1.25);
-  });
-
-  let dragging = false;
-
-  canvas.addEventListener('mousedown', (e) => {
-    if (state !== State.PLAYING) return;
-    const locked = document.pointerLockElement === canvas;
-    if (!locked){
-      dragging = true;
-      return;
+    if (!dead && player.alive && Math.hypot(player.x - b.x, player.z - b.z) < 0.55){
+      dead = true;
+      hitPlayer(b.owner);
     }
-    if (e.button === 0) doLure();
-    else if (e.button === 2) doPoke();
-  });
-
-  addEventListener('mouseup', () => {
-    dragging = false;
-  });
-
-  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
-
-  document.addEventListener('pointerlockchange', () => {
-    const locked = document.pointerLockElement === canvas;
-    if (!locked && state === State.PLAYING) pauseGame();
-  });
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && state === State.PLAYING) pauseGame();
-  });
-
-  document.getElementById('btnStart').addEventListener('click', startRun);
-  document.getElementById('btnResume').addEventListener('click', resumeGame);
-  document.getElementById('btnRetry').addEventListener('click', restartRun);
-  document.getElementById('btnAgain').addEventListener('click', restartRun);
-
-  ui.muteBtn.addEventListener('click', () => {
-    sfx.init();
-    sfx.resume();
-    const muted = sfx.toggleMute();
-    ui.setMuted(muted);
-    if (!muted) sfx.play('ui');
-  });
-
-  addEventListener('resize', () => {
-    camera.aspect = window.innerWidth / window.innerHeight;
-    camera.updateProjectionMatrix();
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  });
-
-  /* ============================================================
-     ACTIONS
-     ============================================================ */
-  function doPoke(){
-    if (state !== State.PLAYING || pokeCd > 0) return;
-    if (!aimTree){
-      sfx.play('deny');
-      ui.toast('Наведись на спящее дерево', 'warn', 1.6);
-      return;
-    }
-    if (aimTree.angry || aimTree.eating){
-      sfx.play('deny');
-      ui.toast(aimTree.eating ? 'Оно уже пожирает себя' : 'Оно уже разъярено — примани его огоньком', 'warn', 2);
-      return;
-    }
-    raycaster.setFromCamera(CENTER, camera);
-    raycaster.far = CFG.POKE_RANGE;
-    const t = forest.pickTree(raycaster, 'poke');
-    raycaster.far = 30;
-    if (!t){
-      sfx.play('deny');
-      ui.toast('Слишком далеко', 'warn', 1.6);
-      return;
-    }
-    pokeCd = 0.45;
-    forest.pokeTree(t);
-    player.shake = Math.max(player.shake, 0.3);
-    sfx.play('poke');
+    if (dead) removeBullet(i);
   }
+}
 
-  function computeLurePoint(){
-    raycaster.setFromCamera(CENTER, camera);
-    const o = raycaster.ray.origin;
-    const d = raycaster.ray.direction;
-    let px = 0;
-    let pz = 0;
-    let hit = false;
-    if (d.y < -0.06){
-      const tt = -o.y / d.y;
-      if (tt > 0 && tt < 90){
-        px = o.x + d.x * tt;
-        pz = o.z + d.z * tt;
-        hit = true;
-      }
-    }
-    if (!hit){
-      px = player.x - Math.sin(player.yaw) * CFG.LURE_RANGE;
-      pz = player.z - Math.cos(player.yaw) * CFG.LURE_RANGE;
-    }
-    let dx = px - player.x;
-    let dz = pz - player.z;
-    let len = Math.hypot(dx, dz);
-    if (len < 0.001){
-      dx = -Math.sin(player.yaw);
-      dz = -Math.cos(player.yaw);
-      len = 1;
-    }
-    const dist = U.clamp(len, CFG.LURE_MIN, CFG.LURE_RANGE);
-    let x = player.x + (dx / len) * dist;
-    let z = player.z + (dz / len) * dist;
-    const rad = Math.hypot(x, z);
-    if (rad > 60){
-      x *= 60 / rad;
-      z *= 60 / rad;
-    }
-    return { x, z };
-  }
+function distToExit(){
+  return Math.hypot(player.x - world.exit.x, player.z - world.exit.z);
+}
 
-  function doLure(){
-    if (state !== State.PLAYING) return;
-    if (lure.active){
-      ui.toast('Приманка уже горит', 'warn', 1.6);
-      return;
-    }
-    if (!aimTree){
-      sfx.play('deny');
-      ui.toast('Наведись на разъярённое дерево', 'warn', 1.8);
-      return;
-    }
-    if (!aimTree.angry || aimTree.eating || aimTree.lured){
-      sfx.play('deny');
-      ui.toast(aimTree.eating ? 'Оно уже пожирает себя' : 'Сначала разозли дерево: Q / ПКМ', 'warn', 2.2);
-      return;
-    }
-    raycaster.setFromCamera(CENTER, camera);
-    raycaster.far = CFG.LURE_RANGE;
-    const t = forest.pickTree(raycaster, 'lure');
-    raycaster.far = 30;
-    if (!t){
-      sfx.play('deny');
-      ui.toast('Слишком далеко', 'warn', 1.6);
-      return;
-    }
-    const pt = computeLurePoint();
-    const dTF = Math.hypot(t.x - pt.x, t.z - pt.z);
-    lure.active = true;
-    lure.maxTimer = Math.min(16, 5 + dTF / 3.2);
-    lure.timer = lure.maxTimer;
-    lure.target = t;
-    lure.x = pt.x;
-    lure.z = pt.z;
-    lure.throwT = 0;
-    lure.startX = camera.position.x;
-    lure.startY = camera.position.y;
-    lure.startZ = camera.position.z;
-    t.lured = true;
-    t.lureX = pt.x;
-    t.lureZ = pt.z;
-    flare.visible = true;
-    flare.position.set(lure.startX, lure.startY, lure.startZ);
-    flareRing.visible = true;
-    flareRing.position.set(pt.x, 0.07, pt.z);
-    flareLight.intensity = 45;
-    sfx.play('lure');
-    player.shake = Math.max(player.shake, 0.15);
-    ui.toast('Огонёк брошен. Дерево идёт за ним.', 'good', 2.2);
-  }
+/* ---------------- run / state ---------------- */
+function setState(s){
+  state = s;
+  if (ui) ui.showHud(s === 'playing' || s === 'dying');
+}
 
-  function endLure(release){
-    if (lure.target && release) lure.target.lured = false;
-    lure.target = null;
-    lure.active = false;
-    lure.timer = 0;
-    flare.visible = false;
-    flareRing.visible = false;
-    flareLight.intensity = 0;
-    ui.setLure(false, 0);
-  }
+function resetRun(){
+  runTime = 0;
+  hitsTaken = 0;
+  camShake = 0;
+  deathTimer = 0;
+  winFxT = 0;
+  dashQueued = false;
+  for (const k in keys) keys[k] = false;
+  pushSoundSettings();
+  ui.setSettings(settings);
+  ui.setMuteIcon(settings.muted);
+  player.setMaxHp(game.diff.hearts);
+  player.reset(world.spawn.x, world.spawn.z, Math.PI);
+  for (let i = 0; i < trees.length; i++) trees[i].reset();
+  for (let i = bullets.length - 1; i >= 0; i--) removeBullet(i);
+  camFocus.x = player.x;
+  camFocus.z = player.z;
+  ui.clearPopups();
+  ui.setHearts(player.hp, player.maxHp);
+  ui.setDash(1, true);
+  ui.setLowHp(false);
+  ui.setDamage(0);
+  ui.resetHint();
+  ui.setObjective(Math.max(0, distToExit() - 0.4), 0);
+  updateCamera(0, true);
+}
 
-  function updateLure(dt){
-    if (!lure.active) return;
-    const t = lure.target;
-    if (!t || !t.alive || !t.lured){
-      if (t && t.alive && t.eating){
-        forest.particles.burst(lure.x, 0.9, lure.z, 14, [0xffd08a, 0xff9a4a, 0xff6a3d], 3, 5);
-      }
-      endLure(false);
-      return;
-    }
-
-    lure.throwT = Math.min(1, lure.throwT + dt / 0.32);
-    const k = U.smooth(lure.throwT);
-    const arc = Math.sin(lure.throwT * Math.PI) * 2.2;
-    const fx = U.lerp(lure.startX, lure.x, k);
-    const fz = U.lerp(lure.startZ, lure.z, k);
-    const fy = U.lerp(lure.startY, 1.15, k) + arc;
-    flare.position.set(fx, fy, fz);
-
-    const pulse = 0.5 + 0.5 * Math.sin(time * 8);
-    flareOrb.scale.setScalar(1 + pulse * 0.18);
-    flareHalo.scale.setScalar(1 + pulse * 0.3);
-    flareHalo.material.opacity = 0.16 + pulse * 0.12;
-    flareLight.intensity = 35 + pulse * 25;
-    flareRing.scale.setScalar(1 + pulse * 0.16);
-    flareRing.material.opacity = 0.4 + pulse * 0.3;
-
-    lure.timer -= dt;
-    if (lure.timer <= 0){
-      ui.toast('Огонёк погас. Дерево снова идёт за тобой.', 'warn', 2.4);
-      endLure(true);
-      return;
-    }
-    ui.setLure(true, lure.timer / lure.maxTimer);
-  }
-
-  function tryDash(){
-    if (player.dashCd > 0 || player.stamina < CFG.DASH_COST){
-      if (player.dashCd <= 0) sfx.play('deny');
-      return;
-    }
-    let f = 0;
-    let r = 0;
-    if (keys['KeyW']) f += 1;
-    if (keys['KeyS']) f -= 1;
-    if (keys['KeyD']) r += 1;
-    if (keys['KeyA']) r -= 1;
-    let dx;
-    let dz;
-    if (f !== 0 || r !== 0){
-      const l = Math.hypot(f, r);
-      f /= l;
-      r /= l;
-      const sy = Math.sin(player.yaw);
-      const cy = Math.cos(player.yaw);
-      dx = -sy * f + cy * r;
-      dz = -cy * f - sy * r;
-    } else {
-      dx = -Math.sin(player.yaw);
-      dz = -Math.cos(player.yaw);
-    }
-    player.dashT = CFG.DASH_TIME;
-    player.dashCd = CFG.DASH_CD;
-    player.dashX = dx;
-    player.dashZ = dz;
-    player.stamina = Math.max(0, player.stamina - CFG.DASH_COST);
-    player.staminaDelay = 0.9;
-    player.shake = Math.max(player.shake, 0.25);
-    sfx.play('dash');
-  }
-
-  /* ============================================================
-     UPDATE — PLAYING
-     ============================================================ */
-  function updateLookInput(dt){
-    const turn = 2.1;
-    if (keys['ArrowLeft']) player.yaw += turn * dt;
-    if (keys['ArrowRight']) player.yaw -= turn * dt;
-    if (keys['ArrowUp']) player.pitch = U.clamp(player.pitch + 1.1 * dt, -1.25, 1.25);
-    if (keys['ArrowDown']) player.pitch = U.clamp(player.pitch - 1.1 * dt, -1.25, 1.25);
-  }
-
-  function updateMovement(dt){
-    let f = 0;
-    let r = 0;
-    if (keys['KeyW']) f += 1;
-    if (keys['KeyS']) f -= 1;
-    if (keys['KeyD']) r += 1;
-    if (keys['KeyA']) r -= 1;
-
-    const inLen = Math.hypot(f, r);
-    let wx = 0;
-    let wz = 0;
-    if (inLen > 0){
-      f /= inLen;
-      r /= inLen;
-      const sy = Math.sin(player.yaw);
-      const cy = Math.cos(player.yaw);
-      wx = -sy * f + cy * r;
-      wz = -cy * f - sy * r;
-    }
-
-    const sprinting = (keys['ShiftLeft'] || keys['ShiftRight']) && f > 0.2 && !player.exhausted && player.stamina > 0.5 && player.dashT <= 0;
-    let speed = sprinting ? CFG.SPRINT : CFG.WALK;
-
-    if (sprinting){
-      player.stamina = Math.max(0, player.stamina - CFG.SPRINT_COST * dt);
-      player.staminaDelay = 0.8;
-      if (player.stamina <= 0) player.exhausted = true;
-    } else {
-      if (player.staminaDelay > 0){
-        player.staminaDelay -= dt;
-      } else {
-        player.stamina = Math.min(CFG.STAMINA_MAX, player.stamina + CFG.STAMINA_REGEN * dt);
-      }
-      if (player.exhausted && player.stamina >= CFG.SPRINT_MIN) player.exhausted = false;
-    }
-
-    if (player.dashT > 0){
-      player.dashT -= dt;
-      const k = Math.max(0, player.dashT / CFG.DASH_TIME);
-      speed = CFG.DASH_SPEED * (0.35 + 0.65 * k);
-      player.vx = player.dashX * speed;
-      player.vz = player.dashZ * speed;
-    } else {
-      player.vx = U.damp(player.vx, wx * speed, 12, dt);
-      player.vz = U.damp(player.vz, wz * speed, 12, dt);
-    }
-
-    player.x += player.vx * dt;
-    player.z += player.vz * dt;
-
-    resolveCollisions();
-
-    const rad = Math.hypot(player.x, player.z);
-    if (rad > FOREST_CFG.BOUNDARY){
-      player.x *= FOREST_CFG.BOUNDARY / rad;
-      player.z *= FOREST_CFG.BOUNDARY / rad;
-      if (time - boundaryMsgAt > 4){
-        boundaryMsgAt = time;
-        ui.toast('Чаща не пускает дальше. Выход внутри леса.', 'warn', 2.4);
-      }
-    }
-  }
-
-  function resolveCollisions(){
-    const trees = forest.trees;
-    const R = CFG.PLAYER_RADIUS;
-    for (let i = 0; i < trees.length; i++){
-      const t = trees[i];
-      if (!t.alive || t.angry || t.eating || t.lured) continue;
-      const dx = player.x - t.x;
-      const dz = player.z - t.z;
-      const rr = t.r + R;
-      const d2 = dx * dx + dz * dz;
-      if (d2 >= rr * rr || d2 < 1e-8) continue;
-      const d = Math.sqrt(d2);
-      const nx = dx / d;
-      const nz = dz / d;
-      const push = rr - d;
-      player.x += nx * push;
-      player.z += nz * push;
-      const vn = player.vx * nx + player.vz * nz;
-      if (vn < 0){
-        player.vx -= vn * nx;
-        player.vz -= vn * nz;
-      }
-    }
-  }
-
-  function updateCameraTransform(dt){
-    const spd = Math.hypot(player.vx, player.vz);
-    player.bobPhase += dt * (1.2 + spd * 1.7);
-    const bob = U.clamp(spd / CFG.SPRINT, 0, 1) * 0.055;
-    const sh = player.shake;
-    const sx = (Math.random() - 0.5) * sh * 0.1;
-    const sy = (Math.random() - 0.5) * sh * 0.08;
-    const roll = (Math.random() - 0.5) * sh * 0.04;
-
-    camera.position.set(
-      player.x + sx,
-      CFG.EYE + Math.sin(player.bobPhase * 2) * bob + sy,
-      player.z
-    );
-    camera.rotation.set(
-      player.pitch + (Math.random() - 0.5) * sh * 0.015,
-      player.yaw + (Math.random() - 0.5) * sh * 0.015,
-      Math.sin(player.bobPhase) * 0.006 + roll
-    );
-
-    const targetFov = CFG.FOV + (player.dashT > 0 ? 5 : 0) + (spd > CFG.WALK + 0.8 ? 4 : 0);
-    const nf = U.damp(camera.fov, targetFov, 8, dt);
-    if (Math.abs(nf - camera.fov) > 0.001){
-      camera.fov = nf;
-      camera.updateProjectionMatrix();
-    }
-    camera.updateMatrixWorld();
-  }
-
-  function updateAimAndView(){
-    view.fx = -Math.sin(player.yaw);
-    view.fz = -Math.cos(player.yaw);
-    view.cos = Math.cos(0.72);
-    view.range = 36;
-
-    raycaster.setFromCamera(CENTER, camera);
-    raycaster.far = 30;
-    aimTree = forest.pickTree(raycaster, 'aim');
-
-    if (!aimTree){
-      ui.setTarget('', '');
-      return;
-    }
-    if (aimTree.eating){
-      ui.setTarget('оно пожирает себя', 'target-eat');
-    } else if (aimTree.angry){
-      if (aimTree.lured) ui.setTarget('идёт на огонёк', 'target-eat');
-      else ui.setTarget('в ярости · E / ЛКМ — приманить', 'target-lure');
-    } else {
-      ui.setTarget('спит · Q / ПКМ — разозлить', 'target-poke');
-    }
-  }
-
-  function updateDanger(){
-    let danger = 0;
-    const trees = forest.trees;
-    for (let i = 0; i < trees.length; i++){
-      const t = trees[i];
-      if (!t.alive || !t.angry || t.lured) continue;
-      const d = Math.hypot(t.x - player.x, t.z - player.z);
-      const v = U.clamp(1 - (d - 2) / 16, 0, 1);
-      if (v > danger) danger = v;
-    }
-    ui.setDanger(danger * 0.72);
-  }
-
-  function updateHud(){
-    const dx = forest.exit.x - player.x;
-    const dz = forest.exit.z - player.z;
-    const dist = Math.hypot(dx, dz);
-    ui.setDistance(dist);
-    ui.setStamina(player.stamina / CFG.STAMINA_MAX);
-    ui.setPokeCd(pokeCd);
-    const yawToExit = Math.atan2(-dx, -dz);
-    ui.setCompass(U.wrapAngle(yawToExit - player.yaw));
-  }
-
-  function updatePlaying(dt){
-    runTime += dt;
-    if (pokeCd > 0) pokeCd = Math.max(0, pokeCd - dt);
-    if (player.dashCd > 0) player.dashCd = Math.max(0, player.dashCd - dt);
-    if (player.shake > 0) player.shake = Math.max(0, player.shake - dt * 2.2);
-
-    updateLookInput(dt);
-    updateMovement(dt);
-    updateCameraTransform(dt);
-    updateAimAndView();
-
-    forest.update(dt, time, player, view);
-    updateLure(dt);
-
-    /* reaching the exit */
-    if (distToExit() < CFG.EXIT_RADIUS){
-      if (exitUnlocked) win();
-      else if (time - exitMsgAt > 2.5){
-        exitMsgAt = time;
-        ui.toast('Выход закрыт. Уничтожь ещё ' + Math.max(0, CFG.KILL_REQ - kills) + ' дер.', 'warn', 2.4);
-      }
-    }
-
-    updateDanger();
-    updateHud();
-
-    const spd = Math.hypot(player.vx, player.vz);
-    if (spd > 0.6 && player.dashT <= 0){
-      stepTimer -= dt * spd;
-      if (stepTimer <= 0){
-        stepTimer = 3.4;
-        sfx.play('step', { vol: 0.5 });
-      }
-    }
-  }
-
-  /* ============================================================
-     UPDATE — OTHER STATES
-     ============================================================ */
-  function updateMenu(dt){
-    const yaw = initialYaw + Math.sin(time * 0.11) * 0.16;
-    camera.position.set(player.x, 2.25 + Math.sin(time * 0.5) * 0.03, player.z);
-    camera.rotation.set(0.03 + Math.sin(time * 0.19) * 0.015, yaw, 0);
-    camera.fov = CFG.FOV;
-    camera.updateProjectionMatrix();
-    camera.updateMatrixWorld();
-  }
-
-  function updateDead(dt){
-    deadT += dt;
-    const k = U.smooth(Math.min(1, deadT / 1.1));
-    const sh = Math.max(0, 0.5 - deadT * 0.5);
-    camera.position.set(
-      player.x + (Math.random() - 0.5) * sh * 0.08,
-      U.lerp(CFG.EYE, 0.45, k),
-      player.z + (Math.random() - 0.5) * sh * 0.08
-    );
-    camera.rotation.set(
-      U.lerp(player.pitch, 0.35, k),
-      player.yaw + U.lerp(0, 0.3, k),
-      U.lerp(0, 0.55, k)
-    );
-    camera.updateMatrixWorld();
-    ui.setDanger(Math.max(0, 0.9 - deadT * 0.55));
-  }
-
-  /* ============================================================
-     MAIN LOOP
-     ============================================================ */
-  function frame(now){
-    requestAnimationFrame(frame);
-    let dt = (now - lastFrame) / 1000;
-    lastFrame = now;
-    if (!isFinite(dt) || dt <= 0) dt = 0.016;
-    dt = Math.min(dt, 0.05);
-
-    if (!frozen){
-      time += dt;
-
-      if (state === State.PLAYING) updatePlaying(dt);
-      else if (state === State.MENU) updateMenu(dt);
-      else if (state === State.DEAD) updateDead(dt);
-
-      forest.updateVisuals(dt, time);
-    }
-    renderer.render(scene, camera);
-  }
-
-  /* ============================================================
-     BOOT
-     ============================================================ */
+function startGame(){
+  if (!inited) return;
+  sfx.init();
+  sfx.resume();
+  sfx.startAmbient();
   resetRun();
-  state = State.MENU;
+  setState('playing');
+  ui.showScreen(null);
+  ui.showHud(true);
+  camFocus.x = player.x;
+  camFocus.z = player.z;
+  updateCamera(0, true);
+  sfx.play('start');
+  last = performance.now();
+}
+
+function pauseGame(){
+  if (state !== 'playing') return;
+  setState('paused');
+  ui.showScreen('pause');
+  dashQueued = false;
+}
+
+function resumeGame(){
+  if (state !== 'paused') return;
+  setState('playing');
+  ui.showScreen(null);
+  for (const k in keys) keys[k] = false;
+  dashQueued = false;
+  last = performance.now();
+}
+
+function backToMenu(){
+  setState('menu');
+  resetRun();
   ui.showScreen('menu');
-  ui.setMuted(false);
-  ui.setKills(0, CFG.KILL_REQ);
-  updateCameraImmediate();
-  lastFrame = performance.now();
+  last = performance.now();
+}
+
+function winGame(){
+  if (state !== 'playing') return;
+  setState('win');
+  dashQueued = false;
+  sfx.play('win');
+  ui.clearPopups();
+  winFxT = 0;
+  const fx = world.fx;
+  const cols = [0xff6b6b, 0xffd84a, 0x6fd96a, 0x5aa9ff, 0xff9f43, 0xffffff, 0xff9ad5];
+  fx.burst(player.x, 1.5, player.z, 28, cols, 6.5, 5.5, 1.1, 6);
+  fx.ring(player.x, player.z, 26, 0.4, cols, 7.0, 3.2, 0.9);
+  ui.showWin([
+    ['Время в пути', U.fmtTime(runTime)],
+    ['Сердечек осталось', player.hp + ' из ' + player.maxHp],
+    ['Пропущено ударов', hitsTaken === 0 ? 'ни одного!' : String(hitsTaken)],
+    ['Сложность', game.diff.label]
+  ]);
+  ui.showHud(false);
+}
+
+function showDead(){
+  setState('dead');
+  ui.clearPopups();
+  const near = world.nearest(player.x, player.z);
+  ui.showDead([
+    ['Время в пути', U.fmtTime(runTime)],
+    ['Пройдено пути', Math.round(near.u * 100) + '%'],
+    ['Получено ударов', String(hitsTaken)],
+    ['Сложность', game.diff.label]
+  ], U.pick(DEAD_LINES));
+  ui.showHud(false);
+}
+
+/* ---------------- camera ---------------- */
+function updateMenuCamera(dt, snap){
+  const u = 0.52 + 0.4 * Math.sin(menuT * 0.08);
+  const p = world.at(u);
+  const side = Math.sin(menuT * 0.12) * 4.5;
+  const tx = p.x + p.nx * side;
+  const tz = p.z + p.nz * side;
+  const k = snap ? 1 : 1 - Math.exp(-1.8 * dt);
+  camFocus.x += (tx - camFocus.x) * k;
+  camFocus.z += (tz - camFocus.z) * k;
+  camera.position.set(camFocus.x, CAM.MENU_OY, camFocus.z + CAM.MENU_OZ);
+  camera.lookAt(camFocus.x, 0.5, camFocus.z - CAM.MENU_LOOK_AHEAD);
+  world.updateSun(camFocus.x, camFocus.z - 2);
+}
+
+function updateCamera(dt, snap){
+  if (overviewMode){
+    camera.position.set(0, 122, 56);
+    camera.lookAt(0, 0, 1);
+    world.updateSun(0, 0);
+    return;
+  }
+  if (state === 'menu'){
+    updateMenuCamera(dt, snap);
+    return;
+  }
+  const tx = player.x + U.clamp(player.vx * 0.2, -1.6, 1.6);
+  const tz = player.z + U.clamp(player.vz * 0.2, -1.6, 1.6);
+  const k = snap ? 1 : 1 - Math.exp(-CAM.FOLLOW * dt);
+  camFocus.x += (tx - camFocus.x) * k;
+  camFocus.z += (tz - camFocus.z) * k;
+  camShake *= Math.exp(-7 * dt);
+  if (camShake < 0.002) camShake = 0;
+  let sx = 0, sy = 0, sz = 0;
+  if (settings.shake && camShake > 0){
+    sx = (Math.random() * 2 - 1) * camShake * 0.85;
+    sz = (Math.random() * 2 - 1) * camShake * 0.85;
+    sy = (Math.random() * 2 - 1) * camShake * 0.5;
+  }
+  camera.position.set(camFocus.x + sx, CAM.OY + sy, camFocus.z + CAM.OZ + sz);
+  camera.lookAt(camFocus.x + sx * 0.5, CAM.LOOK_Y, camFocus.z - CAM.LOOK_AHEAD + sz * 0.5);
+  world.updateSun(camFocus.x, camFocus.z - 2.5);
+}
+
+/* ---------------- HUD ---------------- */
+function updateHud(){
+  const near = world.nearest(player.x, player.z);
+  ui.setObjective(Math.max(0, distToExit() - 0.4), near.u);
+  minimap.draw(player, trees, time, world.exit);
+  ui.setDash(1 - U.clamp(player.dashCd / PLAYER_CFG.DASH_CD, 0, 1), player.alive);
+  ui.setDamage(player.hitFlash / 0.32);
+  ui.setLowHp(player.alive && player.hp <= 1);
+  ui.setHintFaded(runTime > 15);
+}
+
+/* ---------------- input ---------------- */
+function readInput(){
+  let mx = 0, mz = 0;
+  if (keys.KeyW || keys.ArrowUp) mz -= 1;
+  if (keys.KeyS || keys.ArrowDown) mz += 1;
+  if (keys.KeyA || keys.ArrowLeft) mx -= 1;
+  if (keys.KeyD || keys.ArrowRight) mx += 1;
+  const l = Math.hypot(mx, mz);
+  if (l > 1){ mx /= l; mz /= l; }
+  const run = !!(keys.ShiftLeft || keys.ShiftRight);
+  return { mx: mx, mz: mz, run: run, dash: dashQueued };
+}
+
+function onKeyDown(e){
+  const c = e.code || e.key;
+  if (c === 'Space' || (c && c.indexOf('Arrow') === 0)) e.preventDefault();
+  if (e.repeat) return;
+  keys[c] = true;
+  if (c === 'KeyM'){ toggleMute(); return; }
+  if (state === 'playing'){
+    if (c === 'Space') dashQueued = true;
+    else if (c === 'Escape' || c === 'KeyP') pauseGame();
+  } else if (state === 'paused'){
+    if (c === 'Escape'){
+      if (ui.settingsOpen()) ui.closeSettings();
+      else resumeGame();
+    } else if (c === 'KeyR' && !ui.settingsOpen()){
+      startGame();
+    }
+  } else if (state === 'menu'){
+    if (ui.settingsOpen()){
+      if (c === 'Escape') ui.closeSettings();
+    } else if (c === 'Enter' || c === 'NumpadEnter'){
+      startGame();
+    }
+  } else if (state === 'dead' || state === 'win'){
+    if (c === 'KeyR' || c === 'Enter' || c === 'NumpadEnter') startGame();
+    else if (c === 'Escape') backToMenu();
+  }
+}
+
+function onKeyUp(e){
+  const c = e.code || e.key;
+  keys[c] = false;
+}
+
+function onBlur(){
+  for (const k in keys) keys[k] = false;
+}
+
+function onResize(){
+  viewW = window.innerWidth;
+  viewH = window.innerHeight;
+  if (!renderer) return;
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setSize(viewW, viewH, false);
+  camera.aspect = viewW / Math.max(1, viewH);
+  camera.updateProjectionMatrix();
+}
+
+/* ---------------- main loop ---------------- */
+function update(dt){
+  switch (state){
+    case 'menu': {
+      menuT += dt;
+      const inp = { mx: 0, mz: 0, run: false, dash: false };
+      player.update(dt, inp, time);
+      for (let i = 0; i < trees.length; i++) trees[i].idleOnly(dt, time);
+      world.update(dt, time);
+      updateCamera(dt);
+      break;
+    }
+    case 'playing': {
+      runTime += dt;
+      const inp = readInput();
+      player.update(dt, inp, time);
+      dashQueued = false;
+      for (let i = 0; i < trees.length; i++) trees[i].update(dt, time);
+      updateBullets(dt);
+      world.update(dt, time);
+      updateCamera(dt);
+      updateHud();
+      ui.updatePopups(dt, camera, viewW, viewH);
+      if (!player.alive){
+        setState('dying');
+        deathTimer = 0;
+        for (let i = bullets.length - 1; i >= 0; i--) removeBullet(i);
+      } else if (distToExit() < world.exit.r - 0.2){
+        winGame();
+      }
+      break;
+    }
+    case 'paused':
+      break;
+    case 'dying': {
+      deathTimer += dt;
+      player.update(dt, _zeroInput, time);
+      for (let i = 0; i < trees.length; i++) trees[i].idleOnly(dt, time);
+      world.update(dt, time);
+      updateCamera(dt);
+      updateHud();
+      ui.updatePopups(dt, camera, viewW, viewH);
+      if (deathTimer > 1.2) showDead();
+      break;
+    }
+    case 'dead': {
+      player.update(dt, _zeroInput, time);
+      for (let i = 0; i < trees.length; i++) trees[i].idleOnly(dt, time);
+      world.update(dt, time);
+      updateCamera(dt);
+      ui.updatePopups(dt, camera, viewW, viewH);
+      break;
+    }
+    case 'win': {
+      winFxT -= dt;
+      if (winFxT <= 0){
+        winFxT = 0.28;
+        const fx = world.fx;
+        const cols = [0xff6b6b, 0xffd84a, 0x6fd96a, 0x5aa9ff, 0xff9f43, 0xff9ad5, 0xffffff];
+        const a = Math.random() * Math.PI * 2;
+        const r = 1.4 + Math.random() * 0.9;
+        fx.burst(player.x + Math.cos(a) * r, 0.6, player.z + Math.sin(a) * r, 6, cols, 4.2, 5.0, 1.0, 6);
+      }
+      player.update(dt, _zeroInput, time);
+      for (let i = 0; i < trees.length; i++) trees[i].idleOnly(dt, time);
+      world.update(dt, time);
+      updateCamera(dt);
+      ui.updatePopups(dt, camera, viewW, viewH);
+      break;
+    }
+  }
+}
+
+function frame(now){
+  requestAnimationFrame(frame);
+  let dt = (now - last) / 1000;
+  last = now;
+  if (!isFinite(dt) || dt < 0) dt = 0;
+  if (dt > 0.05) dt = 0.05;
+  if (!frozen && inited){
+    time += dt;
+    update(dt);
+  }
+  if (renderer && scene && camera) renderer.render(scene, camera);
+}
+
+function debugStep(sec){
+  let left = sec;
+  const h = 1 / 30;
+  while (left > 1e-6){
+    const dt = Math.min(h, left);
+    time += dt;
+    update(dt);
+    left -= dt;
+  }
+  renderer.render(scene, camera);
+}
+
+/* ---------------- init ---------------- */
+function init(){
+  if (inited) return;
+  const canvas = document.getElementById('scene');
+  renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  scene = new THREE.Scene();
+  camera = new THREE.PerspectiveCamera(CAM.FOV, 1, 0.5, 600);
+  camera.position.set(0, CAM.MENU_OY, CAM.MENU_OZ);
+
+  sfx = new Sfx();
+  sfx.setVolume(settings.volume);
+  sfx.setMuted(settings.muted);
+
+  world = new World(scene, renderer);
+
+  game = {
+    scene: scene,
+    world: world,
+    trees: [],
+    player: null,
+    settings: settings,
+    sfx: sfx,
+    get diff(){ return DIFFS[settings.difficulty] || DIFFS.normal; },
+    volAt: volAt,
+    shake: shake,
+    popup: popup,
+    hitPlayer: hitPlayer,
+    spawnBullet: spawnBullet
+  };
+
+  player = new Player(game);
+  player.onDash = function(){
+    sfx.play('dash');
+    world.fx.ring(player.x, player.z, 10, 0.3, [0xfff2c8, 0xffffff, 0xffd84a], 4.5, 1.2, 0.4);
+    world.fx.burst(player.x, 0.25, player.z, 6, [0xfff2c8, 0xf3e2b0, 0xffffff], 3.0, 1.6, 0.4);
+  };
+  player.onStep = function(){
+    sfx.play('step');
+  };
+  game.player = player;
+
+  trees = createTrees(game);
+  game.trees = trees;
+
+  minimap = new MiniMap(document.getElementById('minimap'), world);
+
+  ui = new UI({
+    click: function(name){ if (sfx) sfx.play(name || 'ui'); },
+    onPlay: startGame,
+    onResume: resumeGame,
+    onRestart: startGame,
+    onMenu: backToMenu,
+    onPause: pauseGame,
+    onMute: toggleMute,
+    onSetting: function(key, val){ setSetting(key, val); },
+    onSettingsClosed: function(){}
+  });
+
+  onResize();
+  window.addEventListener('resize', onResize);
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onBlur);
+  document.addEventListener('visibilitychange', function(){
+    if (document.hidden && state === 'playing') pauseGame();
+  });
+
+  inited = true;
+  backToMenu();
+  ui.showScreen('menu');
+  last = performance.now();
   requestAnimationFrame(frame);
 
-  /* debug / test hooks */
+  /* ---------------- debug / test hooks ---------------- */
   window.__game = {
     get state(){ return state; },
     get player(){ return player; },
-    get forest(){ return forest; },
-    get kills(){ return kills; },
-    get exitUnlocked(){ return exitUnlocked; },
-    get lure(){ return lure; },
-    get aimTree(){ return aimTree; },
-    start: startRun,
-    restart: restartRun,
+    get trees(){ return trees; },
+    get world(){ return world; },
+    get bullets(){ return bullets; },
+    get settings(){ return settings; },
+    get diff(){ return game.diff; },
+    get runTime(){ return runTime; },
+    get hitsTaken(){ return hitsTaken; },
+    get camFocus(){ return camFocus; },
+    get bulletsCount(){ return bullets.length; },
+    game: game,
+    scene: scene,
+    camera: camera,
+    renderer: renderer,
+    ui: ui,
+    sfx: sfx,
+    start: startGame,
+    restart: startGame,
     pause: pauseGame,
-    freeze(v){
-      frozen = !!v;
-      lastFrame = performance.now();
-    },
-    resumeQuiet(){
-      if (state === State.PAUSED || state === State.MENU){
-        state = State.PLAYING;
-        ui.showScreen(null);
-        lastFrame = performance.now();
-      }
-    },
-    die,
-    win,
-    poke: doPoke,
-    lureNow: doLure,
-    teleport(x, z){
+    resume: resumeGame,
+    menu: backToMenu,
+    win: winGame,
+    setSetting: setSetting,
+    toggleMute: toggleMute,
+    teleport: function(x, z){
       player.x = x;
       player.z = z;
-      updateCameraImmediate();
+      player.vx = 0;
+      player.vz = 0;
+      camFocus.x = x;
+      camFocus.z = z;
+      updateCamera(0, true);
     },
-    setKills(n){
-      kills = n;
-      ui.setKills(kills, CFG.KILL_REQ);
-      if (kills >= CFG.KILL_REQ && !exitUnlocked){
-        exitUnlocked = true;
-        forest.setExitUnlocked(true);
-        ui.setExitUnlocked(true);
+    face: function(yaw){ player.yaw = yaw; },
+    key: function(code, down){
+      keys[code] = !!down;
+      if (down && code === 'Space') dashQueued = true;
+    },
+    dash: function(){ dashQueued = true; },
+    hurt: function(){ hitPlayer({ x: player.x + 1.2, z: player.z }); },
+    kill: function(){ player.invuln = 0; player.hp = 1; hitPlayer({ x: player.x + 1.2, z: player.z }); },
+    heal: function(){ player.hp = player.maxHp; player.alive = true; ui.setHearts(player.hp, player.maxHp); },
+    god: function(v){ god = !!v; },
+    freeze: function(v){ frozen = !!v; last = performance.now(); },
+    step: debugStep,
+    overview: function(v){
+      overviewMode = !!v;
+      if (scene.fog){
+        scene.fog.near = overviewMode ? 300 : 58;
+        scene.fog.far = overviewMode ? 900 : 150;
       }
     },
-    unlockExit(){
-      exitUnlocked = true;
-      forest.setExitUnlocked(true);
-      ui.setExitUnlocked(true);
-    },
-    lookAt(x, z){
-      player.yaw = Math.atan2(-(x - player.x), -(z - player.z));
-      player.pitch = 0;
-      updateCameraImmediate();
-    }
+    screen: function(){ return ui.current; },
+    render: function(){ renderer.render(scene, camera); }
   };
+}
 
-})();
+function boot(){
+  const fonts = (document.fonts && document.fonts.load)
+    ? Promise.all([
+        document.fonts.load('700 48px "Balsamiq Sans"', 'ВЫХОД'),
+        document.fonts.load('400 20px "Balsamiq Sans"', 'ВЫХОД')
+      ]).catch(function(){})
+    : Promise.resolve();
+  const wait = new Promise(function(res){ setTimeout(res, 1500); });
+  Promise.race([fonts, wait]).then(function(){ init(); });
+}
+
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+else boot();
